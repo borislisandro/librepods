@@ -4,7 +4,9 @@ use ab_glyph::{Font, ScaleFont};
 use ksni::{Icon, ToolTip};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::bluetooth::aacp::{BatteryStatus, ControlCommandIdentifiers};
+use crate::bluetooth::aacp::{
+    BatteryComponent, BatteryInfo, BatteryStatus, ControlCommandIdentifiers,
+};
 use crate::ui::messages::BluetoothUIMessage;
 use crate::utils::get_app_settings_path;
 
@@ -19,6 +21,8 @@ pub struct MyTray {
     pub battery_r_status: Option<BatteryStatus>,
     pub battery_c: Option<u8>,
     pub battery_c_status: Option<BatteryStatus>,
+    /// Whose levels these are; the tooltip falls back to what was last seen of it.
+    pub battery_mac: Option<String>,
     pub connected: bool,
     pub listening_mode: Option<u8>,
     pub allow_off_option: Option<u8>,
@@ -86,31 +90,50 @@ impl ksni::Tray for MyTray {
         vec![icon]
     }
     fn tool_tip(&self) -> ToolTip {
-        let format_component =
-            |label: &str, level: Option<u8>, status: Option<BatteryStatus>| -> String {
-                match status {
-                    Some(BatteryStatus::Disconnected) => format!("{}: -", label),
-                    _ => {
-                        let pct = level.map(|b| format!("{}%", b)).unwrap_or("?".to_string());
-                        let suffix = if status == Some(BatteryStatus::Charging) {
-                            "⚡"
-                        } else {
-                            ""
-                        };
-                        format!("{}: {}{}", label, pct, suffix)
-                    }
-                }
-            };
-
-        let l = format_component("L", self.battery_l, self.battery_l_status);
-        let r = format_component("R", self.battery_r, self.battery_r_status);
-        let c = format_component("C", self.battery_c, self.battery_c_status);
+        // Only the connected channel keeps these fields current; levels picked
+        // up from adverts are as old as the last advert, so they come from the
+        // remembered values, which know their age.
+        let live: Vec<BatteryInfo> = if self.connected {
+            [
+                (BatteryComponent::Headphone, self.battery_headphone, self.battery_headphone_status),
+                (BatteryComponent::Left, self.battery_l, self.battery_l_status),
+                (BatteryComponent::Right, self.battery_r, self.battery_r_status),
+                (BatteryComponent::Case, self.battery_c, self.battery_c_status),
+            ]
+            .into_iter()
+            .filter_map(|(component, level, status)| {
+                Some(BatteryInfo {
+                    component,
+                    level: level?,
+                    status: status?,
+                })
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
+        let mac = self
+            .battery_mac
+            .clone()
+            .or_else(crate::battery_cache::latest_device)
+            .unwrap_or_default();
+        let description = crate::battery_cache::summary(
+            &mac,
+            &live,
+            &crate::battery_cache::Labels {
+                headphone: "",
+                left: "L: ",
+                right: "R: ",
+                case: "C: ",
+                charging: "⚡",
+            },
+        );
 
         ToolTip {
             icon_name: "".to_string(),
             icon_pixmap: vec![],
             title: "Battery Status".to_string(),
-            description: format!("{} {} {}", l, r, c),
+            description,
         }
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {

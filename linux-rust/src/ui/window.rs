@@ -1,6 +1,4 @@
-use crate::bluetooth::aacp::{
-    AACPEvent, BatteryComponent, BatteryStatus, ControlCommandIdentifiers,
-};
+use crate::bluetooth::aacp::{AACPEvent, ControlCommandIdentifiers};
 use crate::bluetooth::managers::DeviceManagers;
 use crate::devices::enums::{
     AirPodsNoiseControlMode, AirPodsState, DeviceData, DeviceState, DeviceType, NothingAncMode,
@@ -808,38 +806,13 @@ impl App {
 
                                     match self.device_states.get(mac) {
                                         Some(DeviceState::AirPods(state)) => {
-                                            let b = &state.battery;
-                                            let headphone = b.iter().find(|x| x.component == BatteryComponent::Headphone)
-                                                .map(|x| x.level);
-                                            // if headphones is not None, use only that
-                                            if let Some(level) = headphone {
-                                                let charging = b.iter().find(|x| x.component == BatteryComponent::Headphone)
-                                                    .map(|x| x.status == BatteryStatus::Charging).unwrap_or(false);
-                                                format!(
-                                                    "􀺹 {}%{}",
-                                                    level, if charging {"\u{1002E6}"} else {""}
-                                                )
-                                            } else {
-                                                let left  = b.iter().find(|x| x.component == BatteryComponent::Left)
-                                                    .map(|x| x.level).unwrap_or_default();
-                                                let right = b.iter().find(|x| x.component == BatteryComponent::Right)
-                                                    .map(|x| x.level).unwrap_or_default();
-                                                let case  = b.iter().find(|x| x.component == BatteryComponent::Case)
-                                                    .map(|x| x.level).unwrap_or_default();
-                                                let left_charging = b.iter().find(|x| x.component == BatteryComponent::Left)
-                                                    .map(|x| x.status == BatteryStatus::Charging).unwrap_or(false);
-                                                let right_charging = b.iter().find(|x| x.component == BatteryComponent::Right)
-                                                    .map(|x| x.status == BatteryStatus::Charging).unwrap_or(false);
-                                                let case_charging = b.iter().find(|x| x.component == BatteryComponent::Case)
-                                                    .map(|x| x.status == BatteryStatus::Charging).unwrap_or(false);
-                                                format!(
-                                                    "\u{1018E5} {}%{} \u{1018E8} {}%{} \u{100E6C} {}%{}",
-                                                    left, if left_charging {"\u{1002E6}"} else {""}, right, if right_charging {"\u{1002E6}"} else {""}, case, if case_charging {"\u{1002E6}"} else {""}
-                                                )
-                                            }
+                                            crate::battery_cache::summary(mac, &state.battery, &SIDEBAR_BATTERY_LABELS)
                                         }
                                         _ => "Connected".to_string(),
                                     }
+                                } else if crate::battery_cache::knows(mac_addr) {
+                                    // Not connected: what was last seen of it.
+                                    crate::battery_cache::summary(mac_addr, &[], &SIDEBAR_BATTERY_LABELS)
                                 } else {
                                     mac_addr.to_string()
                                 }
@@ -1623,6 +1596,14 @@ impl App {
         Subscription::batch(subscriptions)
     }
 }
+
+const SIDEBAR_BATTERY_LABELS: crate::battery_cache::Labels = crate::battery_cache::Labels {
+    headphone: "􀺹 ",
+    left: "\u{1018E5} ",
+    right: "\u{1018E8} ",
+    case: "\u{100E6C} ",
+    charging: "\u{1002E6}",
+};
 
 fn main_window_settings() -> window::Settings {
     let mut settings = window::Settings::default();

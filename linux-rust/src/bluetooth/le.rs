@@ -1,4 +1,4 @@
-use crate::bluetooth::aacp::BatteryStatus;
+use crate::bluetooth::aacp::{BatteryComponent, BatteryInfo, BatteryStatus};
 use crate::devices::enums::{DeviceData, DeviceInformation, DeviceType};
 use crate::ui::tray::MyTray;
 use crate::utils::{ah, get_devices_path, get_preferences_path};
@@ -306,9 +306,37 @@ pub async fn start_le_monitor(tray_handle: Option<ksni::Handle<MyTray>>) -> blue
                                             (case_byte & 0x7F, (case_byte & 0x80) != 0)
                                         };
 
+                                        // Remember what this advert knows. Only a
+                                        // proximity pairing message (type 0x07)
+                                        // carries levels in its encrypted tail.
+                                        if apple_data[0] == 0x07
+                                            && let Some(mac) = &matched_airpods_mac
+                                        {
+                                            let seen: Vec<BatteryInfo> = [
+                                                (BatteryComponent::Left, left_byte, left_battery, left_charging),
+                                                (BatteryComponent::Right, right_byte, right_battery, right_charging),
+                                                (BatteryComponent::Case, case_byte, case_battery, case_charging),
+                                            ]
+                                            .into_iter()
+                                            .filter(|(_, byte, _, _)| *byte != 0xff)
+                                            .map(|(component, _, level, charging)| BatteryInfo {
+                                                component,
+                                                level: level as u8,
+                                                status: if charging {
+                                                    BatteryStatus::Charging
+                                                } else {
+                                                    BatteryStatus::NotCharging
+                                                },
+                                            })
+                                            .collect();
+                                            crate::battery_cache::record(mac, &seen);
+                                        }
+
                                         if let Some(handle) = &tray_handle_clone {
+                                            let tray_mac = matched_airpods_mac.clone();
                                             handle
                                                 .update(|tray: &mut MyTray| {
+                                                    tray.battery_mac = tray_mac;
                                                     tray.battery_l = if left_byte == 0xff {
                                                         None
                                                     } else {

@@ -1,4 +1,5 @@
 mod audio;
+mod battery_cache;
 mod bluetooth;
 mod devices;
 mod gestures;
@@ -174,6 +175,7 @@ async fn async_main(
             battery_r_status: None,
             battery_c: None,
             battery_c_status: None,
+            battery_mac: None,
             connected: false,
             listening_mode: None,
             allow_off_option: None,
@@ -192,6 +194,22 @@ async fn async_main(
             }
         }
     };
+
+    // Remembered battery levels are shown with their age ("2 h ago"), which
+    // has to keep counting while nothing else redraws the tray or the window.
+    battery_cache::set_notifier(ui_tx.clone());
+    let age_tray = tray_handle.clone();
+    let age_ui_tx = ui_tx.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            if let Some(handle) = &age_tray {
+                handle.update(|_: &mut MyTray| {}).await;
+            }
+            let _ = age_ui_tx.send(BluetoothUIMessage::NoOp);
+        }
+    });
 
     let session = bluer::Session::new().await?;
     let adapter = wait_for_adapter(&session).await?;

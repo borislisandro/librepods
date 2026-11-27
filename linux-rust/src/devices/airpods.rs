@@ -48,6 +48,7 @@ impl AirPodsDevice {
             handle
                 .update(|tray: &mut MyTray| {
                     tray.connected = true;
+                    tray.battery_mac = Some(mac_address.to_string());
                     tray.battery_headphone = None;
                     tray.battery_headphone_status = None;
                     tray.battery_l = None;
@@ -137,6 +138,10 @@ impl AirPodsDevice {
             let aacp = aacp_manager.clone();
             tokio::spawn(async move {
                 aacp.disconnected().await;
+                // The levels were current until now, however long ago they
+                // last changed: remember them as seen at this moment.
+                let last = aacp.state.lock().await.battery_info.clone();
+                crate::battery_cache::record(&mac_address.to_string(), &last);
                 handle
                     .update(|tray: &mut MyTray| {
                         tray.connected = false;
@@ -274,6 +279,7 @@ impl AirPodsDevice {
                     }
                     AACPEvent::BatteryInfo(battery_info) => {
                         debug!("Received BatteryInfo event: {:?}", battery_info);
+                        crate::battery_cache::record(&mac_address.to_string(), &battery_info);
                         if let Some(handle) = &tray_handle {
                             handle
                                 .update(|tray: &mut MyTray| {
